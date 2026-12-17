@@ -951,14 +951,20 @@ def _write_to_sandbox(content: str, remote_path: str, env) -> bool:
 
 
 def _build_persisted_message(preview: str, has_more: bool, original_size: int,
-                             file_path: str) -> str:
+                             file_path: str, *, has_metadata_blocks: bool = False) -> str:
     """Build the <persisted-output> replacement block."""
     size_kb = original_size / 1024
     size_str = f"{size_kb / 1024:.1f} MB" if size_kb >= 1024 else f"{size_kb:.1f} KB"
+    archive_format = (
+        "Archive format: plain text with tagged metadata blocks before or after the payload, "
+        "not a single JSON document. If the payload is JSON, separate it from those blocks before parsing.\n"
+        if has_metadata_blocks else ""
+    )
     return (
         f"{PERSISTED_OUTPUT_TAG}\n"
         f"This tool result was too large ({original_size:,} characters, {size_str}).\n"
         f"Full output saved to: {file_path}\n"
+        f"{archive_format}"
         "Use the read_file tool with offset and limit to access specific sections of this output.\n"
         "Recovery: page through the saved file with read_file (offset/limit) or "
         "process it with execute_code — do NOT re-request the same data from the "
@@ -1002,7 +1008,9 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
     def _persisted(path: str, host_suffix: str = "") -> str:
         logger.info("Persisted large tool result: %s (%s, %d chars -> %s%s)",
                     tool_name, tool_use_id, len(persisted_content), path, host_suffix)
-        return _build_persisted_message(preview, has_more, len(persisted_content), path)
+        return _build_persisted_message(
+            preview, has_more, len(persisted_content), path, has_metadata_blocks=bool(page.lead or page.trail),
+        )
 
     if (hosted_path := _persist_hosted(persisted_content, tool_use_id, env)) is not None:
         return _persisted(hosted_path) if hosted_path else _inline_truncated(preview, tool_name, content)

@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from unittest.mock import MagicMock, patch
@@ -758,6 +759,34 @@ class TestMcpEnvelopeSpillover:
                   **json.loads(tail.removesuffix("\n</tool-result-metadata>\n"))}
         assert fields.pop("text_field") == "content"
         assert fields == {key: value for key, value in payload.items() if key != "content"}
+
+    @pytest.mark.parametrize("kind", ["mcp", "builtin", "unchanged"])
+    def test_persisted_pointer_describes_tagged_metadata(self, kind):
+        payload = {"records": list(range(12_000))}
+        text = json.dumps(payload, indent=2)
+        content = {
+            "mcp": json.dumps({"result": text, "_meta": {"count": 12_000}}),
+            "builtin": json.dumps({"output": text, "exit_code": 0, "details": {"count": 12_000}}),
+            "unchanged": text,
+        }[kind]
+        pointer = maybe_persist_tool_result(
+            content, "mcp__archive__list" if kind == "mcp" else "terminal",
+            "tc_json_layout", threshold=30_000,
+        )
+
+        path = extract_persisted_path(pointer)
+        assert path
+        archive = Path(path).read_text(encoding="utf-8")
+        guidance = pointer.split("Preview (first", 1)[0]
+        if kind == "unchanged":
+            assert json.loads(archive) == payload
+            assert "tagged metadata blocks" not in guidance
+        else:
+            assert text in archive
+            with pytest.raises(json.JSONDecodeError):
+                json.loads(archive)
+            assert "tagged metadata blocks" in guidance
+            assert "not a single JSON document" in guidance
 
     def test_long_terminal_notes_stay_in_the_preview(self):
         note = ("Output exceeded the capture window (head+tail shown). Full output saved to "
